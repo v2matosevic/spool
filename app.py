@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, render_template, request, send_file, g
 from werkzeug.exceptions import HTTPException
+import engine_update
+engine_update.activate()  # before anything imports yt_dlp
 import yt_dlp.version
 
 from downloader import (DATA, DEFAULT_DOWNLOADS, Cancelled, create_engine, inspect_video,
@@ -30,10 +32,28 @@ TERMINAL_STATUSES = {'completed', 'failed', 'cancelled', 'interrupted'}
 ATTENTION_STATUSES = {'failed', 'cancelled', 'interrupted'}
 RETRYABLE_STATUSES = {'failed', 'cancelled', 'interrupted'}
 MAX_ACTIVE_JOBS = 100
+MAX_PARALLEL = 4
+DEFAULT_PARALLEL = 2
+COMPACT_FIELDS = ('id', 'status', 'title', 'platform', 'uploader', 'duration', 'progress', 'stage', 'url', 'folder',
+                  'created', 'updated', 'attempt', 'error', 'error_id', 'warning', 'size', 'flat', 'origin')
 
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def compact_job(job):
+    """Agent-sized job summary: what an agent acts on, without UI-only fields."""
+    result = {key: job.get(key) for key in COMPACT_FIELDS if job.get(key) not in (None, '', [])}
+    result['format'] = (job.get('options') or {}).get('mode')
+    if job.get('status') == 'completed':
+        result['file_paths'] = [str(Path(job['folder']) / name) for name in job.get('files', [])]
+    if job.get('progress') is not None:
+        result['progress'] = round(job['progress'], 1)
+    for key in ('matched_title', 'matched_url', 'source_provider', 'match_note'):
+        if job.get(key):
+            result[key] = job[key]
+    return result
 
 
 def completed_file_paths(job, indexes=None):
@@ -67,8 +87,18 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=15)
 
-    def jobs(self, *, include_removed=False, statuses=None, limit=500):
+    def jobs(self, *, include_removed=False, statuses=None, limit=500, ids=None, search=None, offset=0):
         conditions, params = [], []
+        if ids is not None:
+            ids = list(ids)
+            if not ids:
+                return []
+            conditions.append('id IN (' + ','.join('?' for _ in ids) + ')')
+            params.extend(ids)
+        if search:
+            pattern = '%' + search.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+            conditions.append("(json_extract(data, '$.title') LIKE ? ESCAPE '\\' OR json_extract(data, '$.url') LIKE ? ESCAPE '\\' OR json_extract(data, '$.uploader') LIKE ? ESCAPE '\\')")
+            params.extend([pattern] * 3)
         if not include_removed:
             conditions.append("json_extract(data, '$.removed_at') IS NULL")
         if statuses is not None:
@@ -82,8 +112,8 @@ class Store:
             query += ' WHERE ' + ' AND '.join(conditions)
         query += ' ORDER BY rowid DESC'
         if limit is not None:
-            query += ' LIMIT ?'
-            params.append(limit)
+            query += ' LIMIT ? OFFSET ?'
+            params.extend([limit, max(0, int(offset))])
         with self.connect() as conn:
             rows = conn.execute(query, params).fetchall()
         return [json.loads(row[0]) for row in rows]
@@ -118,6 +148,20 @@ class Store:
             row = conn.execute("SELECT value FROM settings WHERE key='folder'").fetchone()
         return Path(row[0]) if row else DEFAULT_DOWNLOADS
 
+    def parallel(self):
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key='parallel'").fetchone()
+        try:
+            return min(MAX_PARALLEL, max(1, int(row[0]))) if row else DEFAULT_PARALLEL
+        except ValueError:
+            return DEFAULT_PARALLEL
+
+    def set_parallel(self, value):
+        if type(value) is not int or not 1 <= value <= MAX_PARALLEL:
+            raise ValueError(f'Downloads at once (parallel) must be a whole number from 1 to {MAX_PARALLEL}.')
+        with self.connect() as conn:
+            conn.execute("INSERT INTO settings VALUES ('parallel', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(value),))
+
     def set_folder(self, value):
         if not isinstance(value, str) or not value.strip():
             raise ValueError('Choose a local folder.')
@@ -141,6 +185,10 @@ class Downloads:
         self.cancelled = set()
         self.progress_times = {}
         self.logs = diag.LogStore(store.path.parent)
+        # Up to MAX_PARALLEL workers; a FIFO ticket gate enforces the live limit.
+        self.slots = threading.Condition()
+        self.take_lock = threading.Lock()
+        self.taken = self.started = self.running = 0
         if start_worker:
             self.start()
 
@@ -150,7 +198,15 @@ class Downloads:
                        error='The app stopped before this download finished. Retry to resume partial files.')
             self.store.save(job)
             self.logs.event('job.interrupted', 'warning', component='queue', job_id=job['id'], attempt=job.get('attempt'), previous_state='active_at_startup')
-        threading.Thread(target=self.worker, daemon=True, name='download-queue').start()
+        for index in range(MAX_PARALLEL):
+            threading.Thread(target=self.worker, daemon=True, name=f'download-queue-{index + 1}').start()
+
+    def set_parallel(self, value):
+        self.store.set_parallel(value)
+        with self.slots:
+            self.slots.notify_all()
+        self.logs.event('settings.parallel', component='queue', parallel=value)
+        return value
 
     def update(self, job_id, *, expected_attempt=None, **changes):
         with self.lock:
@@ -174,11 +230,14 @@ class Downloads:
         with self.lock:
             active = self.store.jobs(statuses=ACTIVE_STATUSES,limit=None)
             destination = (Path(folder) if folder else self.store.folder()).resolve()
-            candidates = []
+            candidates, existing = [], []
             for url in dict.fromkeys(urls):
                 job_options = spotify.audio_options(options) if spotify.is_spotify(url) else dict(options)
-                if any(j['url'] == url and j['options'] == job_options and j.get('flat', False) == flat
-                       and Path(j.get('destination', Path(j['folder']).parent)).resolve() == destination for j in active):
+                duplicate = next((j for j in active if j['url'] == url and j['options'] == job_options and j.get('flat', False) == flat
+                                  and Path(j.get('destination', Path(j['folder']).parent)).resolve() == destination), None)
+                if duplicate:
+                    # Return the running job so callers keep its ID instead of losing it.
+                    existing.append(dict(duplicate, already_active=True))
                     continue
                 candidates.append((url,job_options))
             if len(active) + len(candidates) > MAX_ACTIVE_JOBS:
@@ -198,7 +257,7 @@ class Downloads:
                                 request_id=job['request_id'], origin=job['origin'], options=job_options, source=diag.url_ref(url))
                 self.queue.put((job_id,job['attempt']))
                 jobs.append(job)
-            return jobs
+            return jobs + existing
 
     def cancel(self, job_id):
         with self.lock:
@@ -279,7 +338,18 @@ class Downloads:
 
     def worker(self):
         while True:
-            job_id,attempt = self.queue.get()
+            with self.take_lock:
+                job_id,attempt = self.queue.get()
+                with self.slots:
+                    ticket = self.taken
+                    self.taken += 1
+            with self.slots:
+                # Start strictly in queue order, and only within the current limit.
+                while ticket != self.started or self.running >= self.store.parallel():
+                    self.slots.wait(timeout=5)
+                self.started += 1
+                self.running += 1
+                self.slots.notify_all()
             try:
                 self.run(job_id,attempt)
             except Exception as error:
@@ -289,6 +359,9 @@ class Downloads:
                 except Exception as store_error:
                     self.logs.failure('queue.state_write_failed', store_error, component='queue', job_id=job_id, attempt=attempt)
             finally:
+                with self.slots:
+                    self.running -= 1
+                    self.slots.notify_all()
                 self.queue.task_done()
 
     def run(self, job_id, attempt=None):
@@ -347,7 +420,7 @@ class Downloads:
                 source_url = match['source_url']
                 check()
             with create_engine(job['options'], directory=target, progress=progress, postprocess=postprocess,
-                               filename_tag=job_id if job.get('flat') else None,
+                               filename_tag=job_id if job.get('flat') else None, tag_audio=not match,
                                warning=lambda message: self.update(job_id, warning=message),
                                cancelled=lambda: ticket in self.cancelled) as engine:
                 check()
@@ -399,7 +472,7 @@ class Downloads:
             self.cancelled.discard(ticket)
 
 
-def create_app(data_dir=DATA, start_worker=True, folder_picker=None):
+def create_app(data_dir=DATA, start_worker=True, folder_picker=None, restart=None):
     app = Flask(__name__, template_folder=str(ROOT / 'templates'), static_folder=str(ROOT / 'static'))
     app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024
     token = secrets.token_urlsafe(32)
@@ -439,6 +512,8 @@ def create_app(data_dir=DATA, start_worker=True, folder_picker=None):
             return jsonify(error='Cross-site requests are not allowed.'), 403
         authenticated_agent = secrets.compare_digest(request.headers.get('Authorization', ''), 'Bearer ' + agent_token)
         if request.method == 'POST' and not authenticated_agent and not secrets.compare_digest(request.headers.get('X-Local-Token', ''), token):
+            if request.headers.get('Authorization'):
+                return jsonify(error='The agent credential is out of date because the Spool service restarted. Retry the call.', stale_credential=True), 403
             return jsonify(error='Refresh this page to reconnect to the app.'), 403
 
     @app.after_request
@@ -484,6 +559,80 @@ def create_app(data_dir=DATA, start_worker=True, folder_picker=None):
     def health():
         return jsonify(app=APP_ID, display_name=APP_NAME, version=VERSION)
 
+    def overview():
+        folder = store.folder()
+        try:
+            free = shutil.disk_usage(folder if folder.exists() else folder.anchor).free
+        except OSError:
+            free = None
+        return dict(counts=store.counts(), app_name=APP_NAME, folder=str(folder), engine=yt_dlp.version.__version__, version=VERSION,
+                    engine_status=engine_update.status(), parallel=store.parallel(), max_parallel=MAX_PARALLEL,
+                    dependencies={name: bool(binary(name)) for name in ['ffmpeg', 'ffprobe', 'node']},
+                    cookies=(DATA / 'cookies.txt').exists(), free_bytes=free)
+
+    @app.get('/api/summary')
+    def summary():
+        # Agent-sized: counts, active jobs and the latest few, never the whole history.
+        try:
+            recent_limit = min(20, max(0, int(request.args.get('recent', 5))))
+        except ValueError:
+            recent_limit = 5
+        active = store.jobs(statuses=ACTIVE_STATUSES, limit=MAX_ACTIVE_JOBS)
+        recent = store.jobs(statuses=TERMINAL_STATUSES, limit=recent_limit) if recent_limit else []
+        return jsonify(**overview(), active=[compact_job(job) for job in active], recent=[compact_job(job) for job in recent],
+                       spotify_available=spotify.ready())
+
+    @app.get('/api/jobs')
+    def list_jobs():
+        args = request.args
+        statuses = [value for value in args.get('status', '').split(',') if value] or None
+        if statuses and any(value not in ACTIVE_STATUSES | TERMINAL_STATUSES for value in statuses):
+            raise ValueError('status must be one or more of: ' + ', '.join(sorted(ACTIVE_STATUSES | TERMINAL_STATUSES)) + '.')
+        ids = [value for value in args.get('ids', '').split(',') if value] or None
+        if ids and len(ids) > MAX_ACTIVE_JOBS:
+            raise ValueError(f'Ask for up to {MAX_ACTIVE_JOBS} job IDs at once.')
+        try:
+            limit = min(200, max(1, int(args.get('limit', 20))))
+            offset = max(0, int(args.get('offset', 0)))
+        except ValueError:
+            raise ValueError('limit and offset must be whole numbers.') from None
+        search = args.get('q', '')[:150].strip() or None
+        jobs = store.jobs(statuses=statuses, ids=ids, search=search, limit=None if ids else limit, offset=0 if ids else offset,
+                          include_removed=bool(ids))
+        return jsonify(jobs=[compact_job(job) for job in jobs], count=len(jobs), offset=0 if ids else offset,
+                       has_more=False if ids else len(jobs) == limit)
+
+    @app.get('/api/engine')
+    def engine_state():
+        return jsonify(engine_update.status())
+
+    @app.post('/api/engine/check')
+    def engine_check():
+        latest = engine_update.latest()
+        current = yt_dlp.version.__version__
+        return jsonify({**engine_update.status(), 'latest':latest,
+                        'update_available':engine_update.version_tuple(latest) > engine_update.version_tuple(current)})
+
+    @app.post('/api/engine/update')
+    def engine_upgrade():
+        result = engine_update.update(force=bool(payload().get('force', False)))
+        return jsonify({**result, 'engine_status':engine_update.status()})
+
+    @app.post('/api/engine/reset')
+    def engine_reset():
+        return jsonify({**engine_update.reset(), 'engine_status':engine_update.status()})
+
+    @app.post('/api/engine/restart')
+    def engine_restart():
+        if store.counts()['active']:
+            return jsonify(error='Wait for active downloads to finish (or cancel them) before restarting the service.'), 409
+        if restart is None:
+            return jsonify(error='This instance cannot restart itself.'), 409
+        diag.record('service.restart_requested', engine=yt_dlp.version.__version__,
+                    staged=engine_update.status().get('staged_version'))
+        restart()
+        return jsonify(restarting=True, message='Spool is restarting. Reconnect in a few seconds.')
+
     @app.get('/api/state')
     def state():
         folder = store.folder()
@@ -492,6 +641,7 @@ def create_app(data_dir=DATA, start_worker=True, folder_picker=None):
         except OSError:
             free = None
         return jsonify(jobs=store.jobs(), counts=store.counts(), app_name=APP_NAME, folder=str(folder), engine=yt_dlp.version.__version__, version=VERSION,
+                       engine_status=engine_update.status(), parallel=store.parallel(), max_parallel=MAX_PARALLEL,
                        dependencies={name: bool(binary(name)) for name in ['ffmpeg', 'ffprobe', 'node']},
                        cookies=(DATA / 'cookies.txt').exists(), free_bytes=free, native_picker=folder_picker is not None, native_drag=os.name == 'nt',
                        spotify={'available':spotify.ready(),'mode':'Spotify metadata + matched YouTube audio','tracks_only':True},
@@ -597,8 +747,14 @@ def create_app(data_dir=DATA, start_worker=True, folder_picker=None):
 
     @app.post('/api/settings')
     def settings():
-        store.set_folder(payload().get('folder'))
-        return jsonify(folder=str(store.folder()))
+        body = payload()
+        if 'folder' not in body and 'parallel' not in body:
+            raise ValueError('Send folder and/or parallel.')
+        if 'parallel' in body:
+            downloads.set_parallel(body['parallel'])
+        if 'folder' in body:
+            store.set_folder(body['folder'])
+        return jsonify(folder=str(store.folder()), parallel=store.parallel())
 
     @app.post('/api/pick-folder')
     def pick_folder():
@@ -640,13 +796,56 @@ def create_app(data_dir=DATA, start_worker=True, folder_picker=None):
     return app
 
 
-def make_server(port=None, data_dir=DATA, folder_picker=None):
+def listen_socket(port):
+    """Claim the loopback port exclusively before any job state is touched.
+
+    Waitress sets SO_REUSEADDR, which on Windows lets a second process bind the
+    same port and both run a queue (the loser then marks the winner's jobs
+    interrupted). SO_EXCLUSIVEADDRUSE makes a concurrent launch fail instead.
+    """
+    import socket
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # POSIX SO_REUSEADDR only allows reuse after TIME_WAIT, not double binding.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(('127.0.0.1', port))
+        sock.listen(64)
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def restart_service():
+    """Hand the port to a fresh service process (used after an engine update)."""
+    import subprocess
+    import sys
+    from runtime import command, process_options
+    subprocess.Popen(command('--serve', '--replace'), cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=sys.platform != 'win32', **process_options())
+    # Exit after the response is written; the replacement waits for the port.
+    threading.Timer(0.8, lambda: os._exit(0)).start()
+
+
+def make_server(port=None, data_dir=DATA, folder_picker=None, replace=False):
     from waitress import create_server
     from runtime import PORT
     port = PORT if port is None else port
     # Do not touch active job state until this instance has won the listen socket.
-    app = create_app(data_dir, start_worker=False, folder_picker=folder_picker)
-    server = create_server(app, host='127.0.0.1', port=port, threads=6, max_request_body_size=2 * 1024 * 1024)
+    app = create_app(data_dir, start_worker=False, folder_picker=folder_picker, restart=restart_service)
+    deadline = time.monotonic() + (20 if replace else 0)
+    while True:
+        try:
+            sock = listen_socket(port)
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
+    server = create_server(app, sockets=[sock], threads=6, max_request_body_size=2 * 1024 * 1024)
     app.extensions['downloads'].start()
     app.extensions['downloads'].logs.event('service.ready', component='service', port=server.effective_port,
                                            engine=yt_dlp.version.__version__, counts=app.extensions['store'].counts())

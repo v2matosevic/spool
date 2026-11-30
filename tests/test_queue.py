@@ -128,7 +128,7 @@ def test_cancellation_is_not_erased_by_late_progress(manager):
 def test_capacity_counts_only_real_new_jobs_and_retry_limit(manager,monkeypatch):
     monkeypatch.setattr(app,'MAX_ACTIVE_JOBS',1)
     job=manager.enqueue(['https://example.com/a'],validate_options({}))[0]
-    assert manager.enqueue([job['url'],job['url']],validate_options({}))==[]
+    assert [(j['id'],j.get('already_active')) for j in manager.enqueue([job['url'],job['url']],validate_options({}))]==[(job['id'],True)]
     manager.cancel(job['id'])
     manager.enqueue(['https://example.com/b'],validate_options({}))
     with pytest.raises(ValueError,match='queue is full'):

@@ -23,7 +23,18 @@ def main(argv=None):
     parser.add_argument('--connection-file', help='Local descriptor for an isolated instance')
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('status')
-    commands.add_parser('list')
+    listing = commands.add_parser('list')
+    listing.add_argument('--status', action='append', choices=['queued','inspecting','downloading','processing','cancelling','completed','failed','cancelled','interrupted'])
+    listing.add_argument('--search', default='')
+    listing.add_argument('--limit', type=int, default=20)
+    listing.add_argument('--offset', type=int, default=0)
+    engine = commands.add_parser('engine', help='Show, check, update or reset the yt-dlp engine')
+    engine.add_argument('--check', action='store_true', help='Ask PyPI for the newest release')
+    engine.add_argument('--update', action='store_true', help='Download and stage the newest release')
+    engine.add_argument('--reset', action='store_true', help='Return to the bundled engine on next start')
+    engine.add_argument('--restart', action='store_true', help='Restart the service now if no download is active')
+    parallel = commands.add_parser('parallel', help='Show or set downloads at once (1-4)')
+    parallel.add_argument('value', nargs='?', type=int)
     commands.add_parser('mcp-config')
     commands.add_parser('retry-failed')
     diagnostic = commands.add_parser('diagnostics')
@@ -76,15 +87,32 @@ def main(argv=None):
             output = agent_configuration()
         else:
             client = AgentClient(args.connection_file, autostart=args.connection_file is None, client_kind='cli')
-            if args.command in {'status','list'}:
-                output = client.request('/api/state')
-                if args.command == 'status':
-                    output['counts'] = {status:sum(j['status']==status for j in output['jobs']) for status in {j['status'] for j in output['jobs']}}
-                    output.pop('jobs')
+            if args.command == 'status':
+                output = client.request('/api/summary')
+            elif args.command == 'list':
+                query = f'/api/jobs?limit={args.limit}&offset={args.offset}'
+                if args.status:
+                    query += '&status=' + ','.join(args.status)
+                if args.search:
+                    query += '&q=' + quote(args.search)
+                output = client.request(query)
+            elif args.command == 'engine':
+                if args.reset:
+                    output = client.request('/api/engine/reset', {})
+                elif args.update:
+                    output = client.request('/api/engine/update', {}, timeout=600)
+                elif args.check:
+                    output = client.request('/api/engine/check', {})
+                else:
+                    output = client.request('/api/engine')
+                if args.restart:
+                    output = {**output, 'restart': client.request('/api/engine/restart', {})}
+            elif args.command == 'parallel':
+                output = client.request('/api/settings', {'parallel':args.value}) if args.value is not None else {'parallel':client.request('/api/summary?recent=0')['parallel']}
             elif args.command == 'platforms':
                 output = client.request('/api/platforms?q=' + quote(args.query))
             elif args.command == 'folder':
-                output = client.request('/api/settings', {'folder':args.path}) if args.path else {'folder':client.request('/api/state')['folder']}
+                output = client.request('/api/settings', {'folder':args.path}) if args.path else {'folder':client.request('/api/summary?recent=0')['folder']}
             elif args.command == 'clear':
                 output = client.request('/api/jobs/clear', {'statuses':args.status} if args.status else {})
             elif args.command == 'restore':

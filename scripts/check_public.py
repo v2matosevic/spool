@@ -6,7 +6,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_ROOT = {'app.py','desktop.py','runtime.py','downloader.py','diagnostics.py','options.py',
                 'platforms.py','agent_client.py','agent_cli.py','mcp_server.py','spotify_support.py',
-                'spotify_worker.py','launch.pyw','pytest.ini','README.md','LICENSE','SECURITY.md',
+                'spotify_worker.py','engine_update.py','launch.pyw','pytest.ini','README.md','LICENSE','SECURITY.md',
                 'CONTRIBUTING.md','CHANGELOG.md','THIRD_PARTY_NOTICES.md','AGENTS.md','CLAUDE.md',
                 '.gitignore','.gitattributes','.mcp.json', 'requirements.txt','requirements-dev.txt',
                 'requirements-build.txt','requirements-spotify.txt','requirements-lock.txt',

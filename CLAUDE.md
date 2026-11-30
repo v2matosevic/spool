@@ -12,7 +12,8 @@ Spool is a local desktop downloader with a single loopback service and queue. Ve
 - Windows desktop/menu uses the windowed Spool.exe launcher; CLI/MCP uses VideoDownloader.exe and clean stdio.
 - Log through diagnostics.py with pre-storage redaction, bounded retention and fail-soft writes. No credentials, full URLs, argv, bodies, traceback locals or protocol-stdout logs.
 - Cookie access is opt-in. Assets resolve beside runtime.py; mutable state lives in the OS user-data directory, never the package.
-- Bind the listen socket before queue recovery. A losing concurrent launch must not alter a running queue.
+- Bind the listen socket exclusively (app.listen_socket; SO_EXCLUSIVEADDRUSE on Windows) before queue recovery. A losing concurrent launch must not alter a running queue; Waitress's default SO_REUSEADDR let two Windows services share the port.
+- Engine updates stay upstream: only official PyPI yt-dlp/yt-dlp-ejs wheels with checked SHA-256, staged in the user-data engine folder and activated by engine_update.activate() before anything imports yt_dlp. A staged engine that fails to import falls back to the bundled copy. Never hot-swap the engine in a running service or restart while downloads are active.
 - Native bridge exposes only choose_folder and guarded drag_files. Keep native window private as _window; Windows file dragging uses the UI thread and Copy only.
 - Escape remote metadata. Preserve typed structuredContent and legacy stdio MCP compatibility.
 - Spotify means metadata plus a matched YouTube recording; show provenance, reject playlist expansion and isolate spotDL dependencies.

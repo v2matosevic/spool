@@ -38,6 +38,18 @@ class AgentClient:
             raise RuntimeError('Start VideoDownloader first. No valid local connection was found.') from error
 
     def request(self, path, body=None, timeout=120):
+        try:
+            return self._request(path, body, timeout)
+        except AgentRequestError as error:
+            # The service restarted between reading connection.json and the call:
+            # its new credential is on disk now, so one retry is safe and idempotent
+            # (the stale request was rejected before doing anything).
+            if not getattr(error, 'stale_credential', False):
+                raise
+            time.sleep(.5)
+            return self._request(path, body, timeout)
+
+    def _request(self, path, body=None, timeout=120):
         if not path.startswith('/api/') or '://' in path:
             raise ValueError('Use a local API path.')
         connection = self.connection()
@@ -66,22 +78,31 @@ class AgentClient:
                                 http_status=response.status, elapsed_ms=round((time.monotonic()-started)*1000))
                 return result
         except HTTPError as error:
+            stale = False
             try:
                 result = json.load(error)
                 message, error_id = result.get('error',str(error)), result.get('error_id')
+                stale = bool(result.get('stale_credential'))
             except (ValueError, AttributeError):
                 message, error_id = str(error), None
             diag.failure('agent.request_failed', error, request_id=request_id, route=route, job_id=job_id,
                          response_error_id=error_id, response_message=message)
-            raise AgentRequestError(diag.redact(message), request_id, error_id) from None
+            failure = AgentRequestError(diag.redact(message), request_id, error_id)
+            failure.stale_credential = stale
+            raise failure from None
         except (URLError, OSError, ValueError) as error:
             error_id = diag.failure('agent.connection_failed', error, request_id=request_id, route=route, job_id=job_id)
             raise AgentRequestError('The local downloader is not reachable or returned an invalid response. Open the app and retry.', request_id, error_id) from None
 
     def wait(self, job_ids, timeout=600):
+        from urllib.parse import quote
+        job_ids = list(dict.fromkeys(job_ids))
         deadline = time.monotonic() + max(1, min(float(timeout), 86400))
         while True:
-            jobs = [self.request('/api/jobs/' + job_id) for job_id in job_ids]
+            jobs = self.request('/api/jobs?ids=' + quote(','.join(job_ids), safe=','))['jobs']
+            missing = set(job_ids) - {job['id'] for job in jobs}
+            if missing:
+                raise ValueError('Unknown download ID: ' + ', '.join(sorted(missing))[:200])
             pending = any(job['status'] in {'queued','inspecting','downloading','processing','cancelling'} for job in jobs)
             if not pending:
                 diag.record('agent.wait_finished', job_ids=job_ids, statuses=[job['status'] for job in jobs])

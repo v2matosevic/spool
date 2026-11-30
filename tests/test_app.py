@@ -62,7 +62,10 @@ def test_dedupe_cancel_retry_and_persist(client, monkeypatch):
     assert response.status_code == 201
     job = response.json['jobs'][0]
     assert len(response.json['jobs']) == 1
-    assert client.post('/api/jobs', json=body, headers=client.local_headers).json['jobs'] == []
+    # A duplicate of an active job returns that job (marked), never a second copy.
+    duplicate = client.post('/api/jobs', json=body, headers=client.local_headers).json['jobs']
+    assert [(item['id'], item['already_active']) for item in duplicate] == [(job['id'], True)]
+    assert len(client.store.jobs()) == 1
     assert client.post(f"/api/jobs/{job['id']}/retry", json={}, headers=client.local_headers).status_code == 400
     assert client.post(f"/api/jobs/{job['id']}/cancel", json={}, headers=client.local_headers).json['status'] == 'cancelled'
     assert client.post(f"/api/jobs/{job['id']}/retry", json={}, headers=client.local_headers).json['status'] == 'queued'

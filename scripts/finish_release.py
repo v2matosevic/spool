@@ -36,13 +36,13 @@ def main():
             output.writestr(info,path.read_bytes())
     files=sorted(path for path in dist.iterdir() if path.is_file() and path.name!='SHA256SUMS.txt' and path.suffix in {'.exe','.zip','.dmg','.json','.png'})
     (dist/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in files),encoding='utf-8')
-    text=f'''Spool {VERSION}: local video and audio downloads with a persistent queue, library, JSON CLI and thirteen MCP tools.
+    text=f'''Spool {VERSION}: local video and audio downloads with a persistent queue, library, JSON CLI and eighteen MCP tools.
 
 Choose **Setup.exe** or **windows-x64.zip** for Windows 10/11 x64. Choose **macos-arm64.dmg** for Apple silicon or **macos-x86_64.dmg** for Intel, on macOS 13+. Mac ZIPs are also supplied. The source ZIP is for development, not a prebuilt app.
 
 Windows packages are unsigned. Mac packages are ad-hoc signed and not Apple-notarized. Verify SHA256SUMS.txt, then follow the per-app [installation instructions](https://github.com/v2matosevic/spool/blob/{tag}/docs/INSTALLATION.md). Do not disable OS protection globally.
 
-Each native target passed source tests, bundled executable diagnostics, offline export, the 13-tool MCP handshake, synthetic MP3/M4A/FLAC/WAV conversions and an automated native window/DOM/bridge check. Verification JSONs record exact scope. A user's first Gatekeeper/SmartScreen launch, account cookies, every upstream site and manual editor drops are not established by those checks.
+Each native target passed source tests, bundled executable diagnostics, offline export, the 18-tool MCP handshake, synthetic MP3/M4A/FLAC/WAV conversions and an automated native window/DOM/bridge check. Verification JSONs record exact scope. A user's first Gatekeeper/SmartScreen launch, account cookies, every upstream site and manual editor drops are not established by those checks.
 
 Source and corresponding third-party source archives accompany the binaries. The release uses standalone LGPL FFmpeg with GPL/nonfree components disabled; [license notices](https://github.com/v2matosevic/spool/blob/{tag}/THIRD_PARTY_NOTICES.md) describe all components. No private development history or user data is included.
 

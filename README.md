@@ -21,7 +21,7 @@ Published desktop builds appear on [GitHub Releases](https://github.com/v2matose
 | Mac with Apple silicon | `Spool-VERSION-macos-arm64.dmg` | Open the DMG and drag Spool to Applications. |
 | Mac with Intel | `Spool-VERSION-macos-x86_64.dmg` | Open the DMG and drag Spool to Applications. |
 
-Windows needs Microsoft Edge WebView2 Runtime. Mac packages require macOS 13 or later. Packages are unsigned by a trusted publisher and Mac packages are not Apple-notarized; see [installation](docs/INSTALLATION.md) for safe first-run instructions and the exact verification limits. No automatic updater is included. The release's `SHA256SUMS.txt` and source/provenance archives accompany the downloads.
+Windows needs Microsoft Edge WebView2 Runtime. Mac packages require macOS 13 or later. Packages are unsigned by a trusted publisher and Mac packages are not Apple-notarized; see [installation](docs/INSTALLATION.md) for safe first-run instructions and the exact verification limits. Spool does not update itself, but since 1.6 it can update its download engine: Settings, Download engine, Check for update, Update engine, then Restart Spool to apply (CLI: `--cli engine --update --restart`). The release's `SHA256SUMS.txt` and source/provenance archives accompany the downloads.
 
 ## Use it
 

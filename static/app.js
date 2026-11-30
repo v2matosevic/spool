@@ -294,11 +294,28 @@ function renderSettings() {
   $('#engine-version').textContent = `yt-dlp ${state.engine}${state.version ? ` · Spool ${state.version}` : ''}`;
   $('#cookie-status').textContent = state.cookies ? 'A cookie file is imported on this computer' : 'No cookie file imported';
   const dependencies = Object.entries(state.dependencies || {});
-  $('#engine-status').innerHTML = `<span class="pill">yt-dlp ${escape(state.engine)}</span>` + dependencies.map(([name, exists]) => `<span class="pill ${exists ? 'pill-ok' : 'pill-err'}">${icon(exists ? 'check' : 'alert')}${escape(name)} ${exists ? 'ready' : 'missing'}</span>`).join('');
+  const engine = state.engine_status || {};
+  $('#engine-age').textContent = engineText(engine);
+  $('#engine-update').hidden = !(engineLatest && engineNewer(engineLatest, state.engine)) || engine.restart_needed;
+  $('#engine-restart').hidden = !engine.restart_needed;
+  $('#engine-reset').hidden = engine.source !== 'updated';
+  if (document.activeElement !== $('#parallel')) $('#parallel').value = String(state.parallel || 2);
+  $('#engine-status').innerHTML = `<span class="pill${engine.age_days > 60 ? ' pill-err' : ''}">yt-dlp ${escape(state.engine)}${engine.source === 'updated' ? ' · updated' : ''}</span>` + dependencies.map(([name, exists]) => `<span class="pill ${exists ? 'pill-ok' : 'pill-err'}">${icon(exists ? 'check' : 'alert')}${escape(name)} ${exists ? 'ready' : 'missing'}</span>`).join('');
   $('#spotify-status').textContent = state.spotify?.available ? 'Song matcher ready. Public track links work.' : 'The song matcher isn’t available in this build. Install the latest version to use Spotify links.';
   const missing = dependencies.filter(([, exists]) => !exists).map(([name]) => name);
   $('#dependency-error').hidden = !missing.length;
   $('#dependency-error').textContent = `Spool can’t find ${missing.join(', ')}. Downloads that need ${missing.length === 1 ? 'it' : 'them'} will fail until it’s installed; see README.md.`;
+}
+let engineLatest = null;
+const engineNewer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+function engineText(engine) {
+  const parts = [];
+  if (engine.age_days != null) parts.push(`Released ${engine.age_days === 0 ? 'today' : engine.age_days === 1 ? 'yesterday' : `${engine.age_days} days ago`}.`);
+  if (engine.restart_needed) parts.push(`yt-dlp ${engine.staged_version} is downloaded; restart Spool to use it.`);
+  else if (engineLatest) parts.push(engineNewer(engineLatest, state.engine) ? `yt-dlp ${engineLatest} is available.` : 'This is the newest release.');
+  else if (engine.age_days > 60) parts.push('It may be out of date; check for an update if links start failing.');
+  if (engine.last_error) parts.push(`The last update could not load, so the bundled engine is in use (${engine.last_error}).`);
+  return parts.join(' ');
 }
 function setOnline(online) {
   $('#connection-error').hidden = online;
@@ -471,7 +488,7 @@ $('#download-form').addEventListener('submit', async (event) => {
   try {
     const destination = $('#batch-folder').value.trim();
     const result = await api('/api/jobs', {urls:items.map((item) => item.text), options:options(), flat:$('#flat-folder').checked, ...(destination ? {folder:destination} : {})});
-    const added = result.jobs.length;
+    const added = result.jobs.filter((job) => !job.already_active).length;
     const skipped = new Set(items.map((item) => item.text)).size - added;
     field.value = '';
     field.dispatchEvent(new Event('input'));
@@ -574,6 +591,39 @@ document.addEventListener('keydown', (event) => {
 
 /* Settings */
 $('#folder-path').addEventListener('input', () => { folderDirty = true; });
+$('#parallel').addEventListener('change', async (event) => {
+  try { const result = await api('/api/settings', {parallel:Number(event.target.value)}); toast(result.parallel === 1 ? 'Downloads now run one at a time.' : `Up to ${result.parallel} downloads now run at once.`); await refresh(); }
+  catch (error) { toast(error.message, {tone:'error'}); }
+});
+$('#engine-check').addEventListener('click', async (event) => {
+  const button = event.currentTarget; button.disabled = true;
+  try { const result = await api('/api/engine/check', {}); engineLatest = result.latest; await refresh(); if (!result.update_available) toast('The engine is up to date.'); }
+  catch (error) { toast(error.message, {tone:'error'}); }
+  finally { button.disabled = false; }
+});
+$('#engine-update').addEventListener('click', async (event) => {
+  const button = event.currentTarget; button.disabled = true; button.textContent = 'Downloading…';
+  try { const result = await api('/api/engine/update', {}); toast(result.message); await refresh(); }
+  catch (error) { toast(error.message, {tone:'error'}); }
+  finally { button.disabled = false; button.textContent = 'Update engine'; }
+});
+$('#engine-reset').addEventListener('click', async () => {
+  try { await api('/api/engine/reset', {}); toast('Spool will use its bundled engine after a restart.'); engineLatest = null; await refresh(); }
+  catch (error) { toast(error.message, {tone:'error'}); }
+});
+$('#engine-restart').addEventListener('click', async (event) => {
+  const button = event.currentTarget; button.disabled = true; button.textContent = 'Restarting…';
+  try {
+    await api('/api/engine/restart', {});
+    // The new service issues a new page token, so reload once it answers.
+    for (let i = 0; i < 60; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      try { const response = await fetch('/api/health', {cache:'no-store'}); if (response.ok && i > 1) { location.reload(); return; } } catch { /* still restarting */ }
+    }
+    toast('Spool did not come back. Open it again from the Start menu.', {tone:'error'});
+  } catch (error) { toast(error.message, {tone:'error'}); }
+  finally { button.disabled = false; button.textContent = 'Restart Spool to apply'; }
+});
 $('#folder-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   try { await api('/api/settings', {folder:$('#folder-path').value}); folderDirty = false; toast('Download folder saved. New downloads go there.'); await refresh(); }

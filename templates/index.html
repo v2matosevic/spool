@@ -210,6 +210,8 @@ VideoDownloader.exe --cli platforms bluesky</pre>
           <p>New downloads go here. Choose Save all in one folder when downloading to skip separate subfolders. Files you already have stay where they are.</p>
           <form id="folder-form" class="folder-form"><label class="sr-only" for="folder-path">Download folder path</label><input id="folder-path" class="input" required spellcheck="false"><button class="btn btn-secondary" type="button" id="browse-folder" disabled title="Available in the desktop app">Browse…</button><button class="btn btn-primary" type="submit">Save</button></form>
           <p id="disk-space" class="fineprint"></p>
+          <div class="file-row"><label for="parallel">Downloads at once</label><select id="parallel" class="select-compact"><option value="1">1 · one after another</option><option value="2">2 · default</option><option value="3">3</option><option value="4">4</option></select></div>
+          <p class="fineprint">More at once finishes big batches sooner. Some sites slow down or refuse many parallel downloads; lower this if downloads start failing.</p>
         </section>
         <section class="panel">
           <h2>Posts that need a login</h2>
@@ -220,7 +222,9 @@ VideoDownloader.exe --cli platforms bluesky</pre>
         <section class="panel">
           <h2>Download engine</h2>
           <div id="engine-status" class="pills"></div>
-          <p>Platforms change often. From source, run <code>Update engine.cmd</code> and restart the app. The packaged app updates with a new build. Your library and settings are stored separately and survive both.</p>
+          <p id="engine-age" class="status-text" role="status"></p>
+          <div class="file-row"><button class="btn btn-secondary" type="button" id="engine-check">Check for update</button><button class="btn btn-primary" type="button" id="engine-update" hidden>Update engine</button><button class="btn btn-primary" type="button" id="engine-restart" hidden>Restart Spool to apply</button><button class="btn btn-quiet" type="button" id="engine-reset" hidden>Use the bundled engine</button></div>
+          <p>Platforms change often, and an old engine is the usual cause of YouTube errors. Update engine downloads the newest official yt-dlp (checksum verified) and uses it after a restart. If it ever fails to load, Spool falls back to the engine it shipped with. Your library and settings are not touched.</p>
         </section>
         <section class="panel">
           <h2>Spotify songs</h2>

@@ -18,7 +18,7 @@ def test_flat_batch_destination_deduplication_and_retry(manager, tmp_path):
     options = validate_options({})
     first, second = manager.enqueue(['https://example.com/a', 'https://example.com/b'], options, flat=True)
     assert first['folder'] == second['folder'] == str(manager.store.folder())
-    assert manager.enqueue([first['url']], options, flat=True) == []
+    assert [(j['id'], j.get('already_active')) for j in manager.enqueue([first['url']], options, flat=True)] == [(first['id'], True)]
     nested = manager.enqueue([first['url']], options)[0]
     assert Path(nested['folder']).parent == manager.store.folder()
     elsewhere = manager.enqueue([first['url']], options, tmp_path / 'batch only', flat=True)[0]
@@ -31,7 +31,7 @@ def test_flat_batch_destination_deduplication_and_retry(manager, tmp_path):
     nested.pop('destination')
     nested.pop('flat')
     manager.store.save(nested)
-    assert manager.enqueue([first['url']], options) == []
+    assert [(j['id'], j.get('already_active')) for j in manager.enqueue([first['url']], options)] == [(nested['id'], True)]
 
 
 def test_flat_jobs_only_record_their_files_and_keep_neighbours(manager, monkeypatch):

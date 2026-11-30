@@ -75,7 +75,7 @@ def main():
     tools=request(2,'tools/list',{})['tools']
     process.stdin.close()
     assert process.wait()==0
-    assert len(tools)==13 and {'download_videos','get_diagnostics'}<={t['name'] for t in tools}
+    assert len(tools)==18 and {'download_videos','get_diagnostics','wait_for_downloads','list_downloads','update_engine'}<={t['name'] for t in tools}
     if sys.platform=='darwin':
         import plistlib
         app=ROOT/'dist/Spool.app'

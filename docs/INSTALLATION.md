@@ -20,7 +20,9 @@ Data lives in `~/Library/Application Support/VideoDownloader`; downloads default
 
 ## Updates, removal and backups
 
-There is no automatic updater. Finish active work and deliberately exit/restart the background service before replacing a running bundle. The app window closing alone does not stop the service. Install the new version over the existing program directory; keep user data separate. A version mismatch is reported instead of killing the older service automatically.
+Spool does not update itself. Its download engine (yt-dlp) can be updated from Settings, Download engine, or `--cli engine --update --restart`: the official PyPI wheel is downloaded, its SHA-256 checked and the copy kept in the user-data `engine` folder, loaded ahead of the bundled engine on the next service start. If it fails to load, Spool falls back to the bundled engine and shows the error; Reset returns to the bundled engine. Restart is refused while downloads are active.
+
+To install a new Spool version, finish active work and deliberately exit/restart the background service before replacing a running bundle. The app window closing alone does not stop the service. Install the new version over the existing program directory; keep user data separate. A version mismatch is reported instead of killing the older service automatically.
 
 Uninstalling/removing program files preserves media and the separate data folder. Remove/Clear inside Spool hides history; it does not reclaim media disk space. Use SQLite online backup for a live history database, or copy it after a deliberate service exit. Private cookies, connection credentials and WebView storage must never be uploaded.
 

@@ -187,7 +187,7 @@ def main(argv=None):
         return 0
     if '--serve' in args:
         from app import make_server
-        make_server().run()
+        make_server(replace='--replace' in args).run()
         return 0
     if '--diagnose' in args:
         import importlib.metadata
@@ -197,7 +197,8 @@ def main(argv=None):
                   'data':str(DATA),'assets':(ROOT / 'templates/index.html').is_file(),
                   'tools':{name:binary(name) for name in ('ffmpeg','ffprobe','node')},
                   'spotify_matcher':spotify_support.ready(),
-                  'packages':{name:importlib.metadata.version(name) for name in ('yt-dlp','pywebview','mcp')}}
+                  'packages':{name:importlib.metadata.version(name) for name in ('yt-dlp','pywebview','mcp')},
+                  'engine':__import__('engine_update').status()}
         print(json.dumps(result))
         return 0 if all(result['tools'].values()) and result['assets'] else 1
     if '--no-browser' in args:

@@ -9,6 +9,8 @@ import shutil
 import socket
 from urllib.parse import urlsplit
 
+import engine_update
+engine_update.activate()  # a staged newer engine must win before yt_dlp loads
 import yt_dlp
 from yt_dlp.utils import DownloadError
 from runtime import ROOT, DATA, binary, default_downloads
@@ -59,8 +61,11 @@ def validate_options(raw: dict) -> dict:
         'mode': 'original', 'quality': 'best', 'browser': 'none',
         'clean': True, 'subtitles': False,
     }.items()}
-    if any(not isinstance(options[key], str) for key in ('mode', 'quality', 'browser')) or options['mode'] not in MODES or options['quality'] not in QUALITIES or options['browser'] not in BROWSERS:
-        raise ValueError('Choose one of the available download options.')
+    # Name the field and its choices, never echo the rejected value (it is logged).
+    for key, label, choices in (('mode', 'Format', MODES), ('quality', 'Quality', QUALITIES), ('browser', 'Sign-in browser', BROWSERS)):
+        if not isinstance(options[key], str) or options[key] not in choices:
+            ordered = sorted(choices, key=lambda value: (not value.isdigit(), -int(value) if value.isdigit() else 0, value))
+            raise ValueError(f'{label} ({key}) must be one of: {", ".join(ordered)}.')
     if not isinstance(options['clean'], bool) or not isinstance(options['subtitles'], bool):
         raise ValueError('Watermark and subtitle options must be on or off.')
     if options['browser'] == 'cookies' and not (DATA / 'cookies.txt').is_file():
@@ -135,7 +140,11 @@ class QuietLogger:
         diag.record('engine.error', 'error', message=message)
 
 
-def engine_options(options: dict, *, directory: Path | None = None, progress=None, postprocess=None, warning=None, filename_tag=None) -> dict:
+# Containers where yt-dlp can embed cover art without re-encoding the audio.
+THUMBNAIL_AUDIO_MODES = {'mp3', 'm4a', 'flac'}
+
+
+def engine_options(options: dict, *, directory: Path | None = None, progress=None, postprocess=None, warning=None, filename_tag=None, tag_audio=True) -> dict:
     limit = '' if options['quality'] == 'best' else f"[short_edge<=?{options['quality']}]"
     mode = options['mode']
     if mode in AUDIO_MODES:
@@ -185,6 +194,12 @@ def engine_options(options: dict, *, directory: Path | None = None, progress=Non
         params['cookiesfrombrowser'] = (options['browser'],)
     if mode in AUDIO_MODES:
         params['postprocessors'].append({'key': 'FFmpegExtractAudio', 'preferredcodec': 'best' if mode == 'audio' else mode, 'preferredquality': '0'})
+        if tag_audio:
+            # Title/artist/date tags and cover art; Spotify jobs are tagged from Spotify instead.
+            params['postprocessors'].append({'key': 'FFmpegMetadata', 'add_metadata': True, 'add_chapters': False})
+            if mode in THUMBNAIL_AUDIO_MODES:
+                params['writethumbnail'] = True
+                params['postprocessors'].append({'key': 'EmbedThumbnail', 'already_have_thumbnail': False})
     elif mode in {'mp4', 'mp4-best', 'mkv', 'webm'}:
         params['postprocessors'].append({'key':'FFmpegVideoRemuxer', 'preferedformat':'mp4' if mode.startswith('mp4') else mode})
     # Audio conversion is bounded; video modes only copy streams.
@@ -230,7 +245,7 @@ def inspect_video(url: str, options: dict) -> dict:
     if match:
         options = audio_options(options)
         url = match['source_url']
-    with create_engine(options, warning=warnings.append) as engine:
+    with create_engine(options, warning=warnings.append, tag_audio=not match) as engine:
         info = engine.extract_info(url, download=False)
         result = video_info(info)
         if match:
