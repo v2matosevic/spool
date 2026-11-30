@@ -127,7 +127,9 @@ def native_window(check=False):
     import webview
     started = time.monotonic()
     bridge = DesktopAPI()
-    window = webview.create_window(APP_NAME,ensure_server(),js_api=bridge,width=1280,height=900,
+    # See app.py: the WebKit bridge needs eval for its return values.
+    url = ensure_server() + ('/?shell=webkit' if sys.platform == 'darwin' else '')
+    window = webview.create_window(APP_NAME,url,js_api=bridge,width=1280,height=900,
                                   min_size=(780,620),background_color=native_background(),hidden=check)
     bridge._window = window
     diag.record('desktop.window_created', taskbar_app_id=windows_identity())
@@ -152,7 +154,18 @@ def native_window(check=False):
                     time.sleep(.2)
                 result = json.loads(window.evaluate_js('JSON.stringify({title:document.title,heading:document.querySelector("h1")?.textContent,hasBridge:!!window.pywebview,methods:Object.keys(window.pywebview?.api||{}),formats:document.querySelector("#mode")?.options.length,pickerEnabled:!document.querySelector("#browse-folder")?.disabled})'))
                 result['ready_seconds'] = round(time.monotonic() - started,3)
-                result['passed'] = result.get('title') == APP_NAME and sorted(result.get('methods', [])) == ['choose_folder', 'drag_files'] and result.get('formats') == 10 and result.get('pickerEnabled') is True
+                # Prove a bridge call returns to the page, not just that methods
+                # exist: an invalid job ID must come back as a rejection. (On
+                # macOS the return path was silently blocked by the page CSP.)
+                window.evaluate_js('window.__spoolBridgeCheck = "pending"; window.pywebview.api.drag_files("check", [])'
+                                   '.then(() => { window.__spoolBridgeCheck = "resolved"; }, () => { window.__spoolBridgeCheck = "rejected"; }); true')
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and window.evaluate_js('window.__spoolBridgeCheck') == 'pending':
+                    time.sleep(.2)
+                result['bridgeRoundTrip'] = window.evaluate_js('window.__spoolBridgeCheck')
+                result['passed'] = (result.get('title') == APP_NAME and sorted(result.get('methods', [])) == ['choose_folder', 'drag_files']
+                                    and result.get('formats') == 10 and result.get('pickerEnabled') is True
+                                    and result['bridgeRoundTrip'] == 'rejected')
                 if sys.platform == 'win32':
                     result['taskbar_app_id'] = windows_identity()
                     result['icon_path'] = str(ROOT / 'static/spool.ico')

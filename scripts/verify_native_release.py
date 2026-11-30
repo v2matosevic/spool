@@ -23,12 +23,13 @@ def main():
     if completed.returncode or not result.get('passed'):
         # Print the check's own fields so a failed runner leaves evidence. They
         # are DOM facts and an error message; the check never records secrets.
-        shown={key:result.get(key) for key in ('title','heading','hasBridge','methods','formats','pickerEnabled','ready_seconds','passed','error')}
+        shown={key:result.get(key) for key in ('title','heading','hasBridge','methods','formats','pickerEnabled','bridgeRoundTrip','ready_seconds','passed','error')}
         print('Native check failed:',json.dumps(shown),file=sys.stderr)
         raise SystemExit(completed.returncode or 1)
     assert result['passed'] and result['hasBridge'] and result['formats']==10
     assert sorted(result['methods'])==['choose_folder','drag_files'] and result['pickerEnabled']
-    safe={key:result[key] for key in ('title','heading','hasBridge','methods','formats','pickerEnabled','ready_seconds','passed')}
+    assert result['bridgeRoundTrip']=='rejected'
+    safe={key:result[key] for key in ('title','heading','hasBridge','methods','formats','pickerEnabled','bridgeRoundTrip','ready_seconds','passed')}
     target=ROOT/'dist'/f'Spool-{VERSION}-{sys.platform}-{platform.machine()}-native-verification.json'
     target.write_text(json.dumps(safe,indent=2),encoding='utf-8')
     verification=ROOT/'dist'/f'Spool-{VERSION}-{sys.platform}-{platform.machine()}-verification.json'

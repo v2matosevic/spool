@@ -536,7 +536,12 @@ def create_app(data_dir=DATA, start_worker=True, folder_picker=None, restart=Non
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
-        response.headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' https: http: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        # pywebview's macOS (WebKit) bridge returns Python results through eval(),
+        # which script-src 'self' refuses, so Browse never resolved there. Only the
+        # native Mac window's page asks for eval; browsers keep the strict policy.
+        # app.js itself never evaluates strings.
+        script = "'self' 'unsafe-eval'" if request.path == '/' and request.args.get('shell') == 'webkit' else "'self'"
+        response.headers['Content-Security-Policy'] = f"default-src 'self'; img-src 'self' https: http: data:; style-src 'self'; script-src {script}; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         return response
 
     @app.errorhandler(Exception)

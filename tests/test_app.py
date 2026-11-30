@@ -47,6 +47,14 @@ def test_local_api_protection(client):
     assert "frame-ancestors 'none'" in client.get('/').headers['Content-Security-Policy']
 
 
+def test_only_the_native_webkit_page_allows_eval(client):
+    # pywebview's macOS bridge returns results through eval(); browsers stay strict.
+    policy = lambda path: client.get(path).headers['Content-Security-Policy']
+    assert "script-src 'self' 'unsafe-eval';" in policy('/?shell=webkit')
+    for path in ('/', '/?shell=other', '/static/app.js', '/api/health?shell=webkit'):
+        assert "script-src 'self';" in policy(path) and 'unsafe-eval' not in policy(path)
+
+
 def test_bad_batch_is_atomic(client, monkeypatch):
     monkeypatch.setattr(module, 'validate_url', lambda url: validate_url(url, resolve=False))
     response = client.post('/api/jobs', json={'urls':['https://youtube.com/watch?v=test', 'file:///bad']}, headers=client.local_headers)
