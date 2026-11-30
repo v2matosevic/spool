@@ -274,9 +274,11 @@ def test_activate_loads_staged_engine_first(tmp_path):
 def test_broken_staged_engine_falls_back_to_bundled_and_is_marked(tmp_path):
     overlay(tmp_path, '2099.1.2', init='raise RuntimeError("broken engine")')
     result = probe(tmp_path)
-    assert result['state']['source'] == 'bundled' and 'broken engine' in result['state']['error']
+    import engine_update
+    # A fixed explanation reaches the API; exception text (paths, internals) stays in diagnostics.
+    assert result['state'] == {'source': 'bundled', 'error': engine_update.OVERLAY_FAILED}
     assert result['version'] != '2099.1.2' and 'engine' not in Path(result['file']).parts[-3:-1]
-    assert 'broken engine' in json.loads((tmp_path / 'engine' / 'active.json').read_text())['failed']
+    assert json.loads((tmp_path / 'engine' / 'active.json').read_text())['failed'] == engine_update.OVERLAY_FAILED
     # Later starts stay on the bundled engine instead of retrying a known-bad copy.
     assert probe(tmp_path)['state']['source'] == 'bundled'
 

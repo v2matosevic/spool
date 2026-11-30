@@ -32,6 +32,8 @@ PYPI = 'https://pypi.org/pypi/{name}/json'
 PACKAGES = ('yt_dlp', 'yt_dlp_ejs')
 MAX_WHEEL_BYTES = 40 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 150 * 1024 * 1024
+OVERLAY_FAILED = ('The updated engine could not be loaded, so Spool is using the bundled engine. '
+                  'Update again or reset; details are in Diagnostics.')
 _state = None
 _update_lock = threading.Lock()
 
@@ -111,13 +113,16 @@ def activate():
         except ValueError:
             pass
         _purge_modules()
-        message = f'{type(error).__name__}: {str(error)[:300]}'
+        # Detail goes to local diagnostics only; the API shows a fixed explanation
+        # so exception text (which can include paths) never reaches a response.
+        message = OVERLAY_FAILED
         info['failed'] = message
         try:
             private_json(POINTER, info)
         except OSError:
             pass
-        _record('engine.overlay_failed', 'error', version=info.get('version'), problem=message)
+        _record('engine.overlay_failed', 'error', version=info.get('version'),
+                problem=f'{type(error).__name__}: {str(error)[:300]}')
         _state = {'source': 'bundled', 'error': message}
     return _state
 
