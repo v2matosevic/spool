@@ -17,8 +17,15 @@ def main():
     environment={**os.environ,'VIDEO_DOWNLOADER_DATA_DIR':str(data),'VIDEO_DOWNLOADER_PORT':'15781'}
     # --native-check intentionally opens and closes its own new view. The
     # release operator opts into this behavior in workflow_dispatch.
-    subprocess.run([str(executable),'--native-check'],env=environment,check=True)
-    result=json.loads((data/'native-check.json').read_text(encoding='utf-8'))
+    completed=subprocess.run([str(executable),'--native-check'],env=environment)
+    report=data/'native-check.json'
+    result=json.loads(report.read_text(encoding='utf-8')) if report.is_file() else {}
+    if completed.returncode or not result.get('passed'):
+        # Print the check's own fields so a failed runner leaves evidence. They
+        # are DOM facts and an error message; the check never records secrets.
+        shown={key:result.get(key) for key in ('title','heading','hasBridge','methods','formats','pickerEnabled','ready_seconds','passed','error')}
+        print('Native check failed:',json.dumps(shown),file=sys.stderr)
+        raise SystemExit(completed.returncode or 1)
     assert result['passed'] and result['hasBridge'] and result['formats']==10
     assert sorted(result['methods'])==['choose_folder','drag_files'] and result['pickerEnabled']
     safe={key:result[key] for key in ('title','heading','hasBridge','methods','formats','pickerEnabled','ready_seconds','passed')}

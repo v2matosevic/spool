@@ -142,6 +142,14 @@ def native_window(check=False):
                 # the verification view before requesting its rendered image.
                 window.show()
                 time.sleep(.3)
+                # The page can finish loading before pywebview attaches its
+                # bridge (observed order on macOS). Wait for the bridge and the
+                # picker it enables, up to a deadline, then read the facts once.
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and not window.evaluate_js(
+                        '!!(window.pywebview && window.pywebview.api && window.pywebview.api.choose_folder'
+                        ' && !document.querySelector("#browse-folder")?.disabled)'):
+                    time.sleep(.2)
                 result = json.loads(window.evaluate_js('JSON.stringify({title:document.title,heading:document.querySelector("h1")?.textContent,hasBridge:!!window.pywebview,methods:Object.keys(window.pywebview?.api||{}),formats:document.querySelector("#mode")?.options.length,pickerEnabled:!document.querySelector("#browse-folder")?.disabled})'))
                 result['ready_seconds'] = round(time.monotonic() - started,3)
                 result['passed'] = result.get('title') == APP_NAME and sorted(result.get('methods', [])) == ['choose_folder', 'drag_files'] and result.get('formats') == 10 and result.get('pickerEnabled') is True
