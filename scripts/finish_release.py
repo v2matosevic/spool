@@ -46,8 +46,9 @@ Each native target passed source tests, bundled executable diagnostics, offline 
 
 Source and corresponding third-party source archives accompany the binaries. The release uses standalone LGPL FFmpeg with GPL/nonfree components disabled; [license notices](https://github.com/v2matosevic/spool/blob/{tag}/THIRD_PARTY_NOTICES.md) describe all components. No private development history or user data is included.
 
-There is no automatic updater. Preserve active downloads and deliberately exit the old service before replacing its program files. History and media remain in their separate user folders.
+Spool does not update itself; its download engine (yt-dlp) can be updated from Settings, Download engine. To replace Spool, preserve active downloads and deliberately exit the old service before replacing its program files. History and media remain in their separate user folders.
 '''
+    (ROOT/'build').mkdir(exist_ok=True)
     (ROOT/'build/release-notes.md').write_text(text,encoding='utf-8')
     print(f'Validated {len(required)} desktop artifacts and created source/checksums.')
 
