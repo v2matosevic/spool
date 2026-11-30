@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.1
+
+- Fix: MP3, M4A and FLAC downloads with a WebP cover failed with "Encoder not found" in 1.6.0, because the release FFmpeg has no PNG encoder. Covers are now converted to JPEG before embedding.
+- macOS: the native window's folder picker now returns the chosen folder (pywebview's WebKit bridge was blocked by the page policy).
+- Packaged builds now check WebP-to-JPEG cover embedding with their own FFmpeg.
+
 ## 1.6.0
 
 - In-app download engine update: official PyPI yt-dlp wheels with checked SHA-256, staged in the user-data folder, bundled fallback, Reset and Restart (Settings, CLI `engine`, MCP `engine_status`/`update_engine`).

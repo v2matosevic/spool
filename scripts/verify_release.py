@@ -52,6 +52,17 @@ def main():
         subprocess.run([diagnostic['tools']['ffmpeg'],'-v','error','-y','-i',str(source),str(output)],check=True)
         result=json.loads(subprocess.check_output([diagnostic['tools']['ffprobe'],'-v','error','-show_format','-of','json',str(output)],text=True))
         assert float(result['format']['duration'])>=.9
+    # Cover art: platform thumbnails are often WebP. The bundled LGPL FFmpeg must
+    # turn one into JPEG and attach it, as the MP3/M4A/FLAC cover step does.
+    from PIL import Image
+    Image.new('RGB',(64,36),(255,122,47)).save(data/'cover.webp','WEBP')
+    subprocess.run([diagnostic['tools']['ffmpeg'],'-v','error','-y','-i',str(data/'cover.webp'),str(data/'cover.jpg')],check=True)
+    for extension in ('mp3','m4a','flac'):
+        output=data/('covered.'+extension)
+        subprocess.run([diagnostic['tools']['ffmpeg'],'-v','error','-y','-i',str(data/('converted.'+extension)),'-i',str(data/'cover.jpg'),
+                        '-map','0','-map','1','-c','copy','-disposition:v','attached_pic',str(output)],check=True)
+        streams=json.loads(subprocess.check_output([diagnostic['tools']['ffprobe'],'-v','error','-show_streams','-of','json',str(output)],text=True))['streams']
+        assert any(stream['codec_name']=='mjpeg' for stream in streams),extension
     report=json.loads(subprocess.check_output([str(executable),'--cli','diagnostics'],env=environment,text=True))
     assert 'events' in report
     process=subprocess.Popen([str(executable),'--mcp'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=environment)
@@ -87,7 +98,7 @@ def main():
         dependencies=subprocess.check_output(['otool','-L',diagnostic['tools']['ffmpeg']],text=True)
         assert all(line.strip().startswith(('/usr/lib/','/System/Library/')) for line in dependencies.splitlines()[1:]),'Non-system FFmpeg dependency'
     output={'version':VERSION,'platform':sys.platform,'architecture':platform.machine(),'diagnostics':'passed',
-            'bundled_tools':'passed','audio_conversions':['mp3','m4a','flac','wav'],'offline_diagnostics':'passed','mcp_tools':len(tools),
+            'bundled_tools':'passed','audio_conversions':['mp3','m4a','flac','wav'],'webp_cover_to_jpeg_embedded':['mp3','m4a','flac'],'offline_diagnostics':'passed','mcp_tools':len(tools),
             'native_interactive_launch':'not tested','publisher_signed':False,'apple_notarized':False}
     (ROOT/'dist'/f'Spool-{VERSION}-{sys.platform}-{platform.machine()}-verification.json').write_text(json.dumps(output,indent=2),encoding='utf-8')
     print(json.dumps(output))

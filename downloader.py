@@ -199,6 +199,10 @@ def engine_options(options: dict, *, directory: Path | None = None, progress=Non
             params['postprocessors'].append({'key': 'FFmpegMetadata', 'add_metadata': True, 'add_chapters': False})
             if mode in THUMBNAIL_AUDIO_MODES:
                 params['writethumbnail'] = True
+                # Convert covers to JPEG first. EmbedThumbnail otherwise turns WebP
+                # into PNG, and the release's LGPL FFmpeg has no PNG encoder, so
+                # every MP3/M4A/FLAC with a WebP cover failed ("Encoder not found").
+                params['postprocessors'].append({'key': 'FFmpegThumbnailsConvertor', 'format': 'jpg', 'when': 'before_dl'})
                 params['postprocessors'].append({'key': 'EmbedThumbnail', 'already_have_thumbnail': False})
     elif mode in {'mp4', 'mp4-best', 'mkv', 'webm'}:
         params['postprocessors'].append({'key':'FFmpegVideoRemuxer', 'preferedformat':'mp4' if mode.startswith('mp4') else mode})

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 
-VERSION = '1.6.0'
+VERSION = '1.6.1'
 APP_NAME = 'Spool'
 # Windows shell identity is separate from service/data compatibility identifiers.
 WINDOWS_APP_ID = 'Local.Spool.Desktop'

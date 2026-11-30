@@ -170,6 +170,10 @@ def test_audio_modes_embed_metadata_and_supported_cover_art(mode, thumbnail):
     keys = [item['key'] for item in params['postprocessors']]
     assert keys[0] == 'FFmpegExtractAudio' and 'FFmpegMetadata' in keys
     assert ('EmbedThumbnail' in keys) is thumbnail and bool(params.get('writethumbnail')) is thumbnail
+    if thumbnail:
+        # Covers become JPEG before embedding: the release FFmpeg has no PNG encoder.
+        convert = next(item for item in params['postprocessors'] if item['key'] == 'FFmpegThumbnailsConvertor')
+        assert convert['format'] == 'jpg' and keys.index('FFmpegThumbnailsConvertor') < keys.index('EmbedThumbnail')
 
 
 def test_spotify_and_video_modes_are_not_retagged():
